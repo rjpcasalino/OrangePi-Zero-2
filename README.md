@@ -26,3 +26,6 @@ Cross-compile and successfully boot a declarative NixOS SD card image for the Or
 *   Wi-Fi interface initialized and successfully scanned SSIDs via NetworkManager.
 *   Ran `sudo nmtui` temporarily, and permanently added the user to the `networkmanager` group (`extraGroups = [ "wheel" "networkmanager" ];`) for future passwordless control.
 
+## Connect
+`nix-shell -p picocom --run "sudo picocom -b 115200 /dev/ttyUSB0"`
+
