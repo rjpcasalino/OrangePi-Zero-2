@@ -58,4 +58,3 @@ See [`tests/README.md`](tests/README.md) for details on what each test checks.
 ## Connect
 `nix-shell -p picocom --run "sudo picocom -b 115200 /dev/ttyUSB0"`
 
-
