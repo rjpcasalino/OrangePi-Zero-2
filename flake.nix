@@ -19,6 +19,54 @@
       #pkgs = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform;
       pkgs = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform.extend uwe5622-nixos.overlays.default;
 
+      # Armbian sunxi-6.12 patch series for H616 DE33 display engine and HDMI.
+      # Patches 01-28: DRM driver series (DE33 mixer, VI scaler, FMT, CSC, HDMI PHY).
+      # Patch  29:     DTS additions for sun50i-h616 display pipeline + OrangePi Zero 2 board.
+      # Source: https://github.com/armbian/build/tree/main/patch/kernel/archive/sunxi-6.12
+      hdmiKernelPatches = map (p: { name = p; patch = ./patches + ("/" + p); }) [
+        "hdmi-01-drm-sun4i-de2-de3-Change-CSC-argument.patch"
+        "hdmi-02-drm-sun4i-de2-de3-Merge-CSC-functions-into-one.patch"
+        "hdmi-03-drm-sun4i-de2-de3-call-csc-setup-also-for-UI-layer.patch"
+        "hdmi-04-drm-sun4i-de2-Initialize-layer-fields-earlier.patch"
+        "hdmi-05-drm-sun4i-de3-Add-YUV-formatter-module.patch"
+        "hdmi-06-drm-sun4i-de3-add-format-enumeration-function-to-engine.patch"
+        "hdmi-07-drm-sun4i-de3-add-formatter-flag-to-mixer-config.patch"
+        "hdmi-08-drm-sun4i-de3-add-YUV-support-to-the-DE3-mixer.patch"
+        "hdmi-09-drm-sun4i-de3-pass-engine-reference-to-ccsc-setup-function.patch"
+        "hdmi-10-drm-sun4i-de3-add-YUV-support-to-the-color-space-correction-mod.patch"
+        "hdmi-11-drm-sun4i-de3-add-YUV-support-to-the-TCON.patch"
+        "hdmi-12-drm-sun4i-support-YUV-formats-in-VI-scaler.patch"
+        "hdmi-13-drm-sun4i-de2-de3-add-mixer-version-enum.patch"
+        "hdmi-14-drm-sun4i-de2-de3-refactor-mixer-initialisation.patch"
+        "hdmi-15-drm-sun4i-vi_scaler-refactor-vi_scaler-enablement.patch"
+        "hdmi-16-drm-sun4i-de2-de3-add-generic-blender-register-reference-functi.patch"
+        "hdmi-17-drm-sun4i-de2-de3-use-generic-register-reference-function-for-l.patch"
+        "hdmi-18-drm-sun4i-de3-Implement-AFBC-support.patch"
+        "hdmi-19-dt-bindings-allwinner-add-H616-DE33-bus-binding.patch"
+        "hdmi-20-dt-bindings-allwinner-add-H616-DE33-clock-binding.patch"
+        "hdmi-21-dt-bindings-allwinner-add-H616-DE33-mixer-binding.patch"
+        "hdmi-22-clk-sunxi-ng-ccu-add-Display-Engine-3.3-DE33-support.patch"
+        "hdmi-23-drm-sun4i-de33-mixer-add-Display-Engine-3.3-DE33-support.patch"
+        "hdmi-24-drm-sun4i-de33-vi_scaler-add-Display-Engine-3.3-DE33-support.patch"
+        "hdmi-25-drm-sun4i-de33-fmt-add-Display-Engine-3.3-DE33-support.patch"
+        "hdmi-26-drm-sun4i-de33-csc-add-Display-Engine-3.3-DE33-support.patch"
+        "hdmi-27-drm-sun4i-add-sun50i-h616-hdmi-phy-support.patch"
+        "hdmi-28-add-TCON-global-control-reg-for-pad-selection.patch"
+        "hdmi-29-arm64-dts-h616-add-hdmi-support-for-zero2-and-zero3.patch"
+      ];
+
+      # Extend the UWE5622 kernel package set with the HDMI patch series.
+      # The DTS patch (29) adds H616 display-pipeline nodes to sun50i-h616.dtsi
+      # and enables them for OrangePi Zero 2, so no separate DT overlay is needed
+      # for HDMI — the compiled DTB already has the nodes present and enabled.
+      linuxPackages_h616_hdmi = pkgs.linuxPackages_6_12_uwe5622_sunxi.extend (
+        self: super: {
+          kernel = super.kernel.override (old: {
+            kernelPatches = (old.kernelPatches or []) ++ hdmiKernelPatches;
+          });
+        }
+      );
+
       # Build kernel with H616 support
       kernel = with pkgs; with lib; buildLinux rec {
         kernelPatches = [
@@ -53,11 +101,21 @@
 
           nixpkgs.overlays = [ uwe5622-nixos.overlays.default ];
 
-          # Replace pkgs.linuxPackages_latest with this specific kernel build
-          boot.kernelPackages = pkgs.linuxPackages_6_12_uwe5622_sunxi;
+          # Kernel 6.12 with UWE5622 Wi-Fi patches + H616 DE33/HDMI patch series
+          boot.kernelPackages = linuxPackages_h616_hdmi;
 
           # Force the Wi-Fi and Bluetooth modules to load
-          boot.kernelModules = [ "sprdwl_ng" "sprdbt_tty" ];
+          boot.kernelModules = [
+            "sprdwl_ng"
+            "sprdbt_tty"
+            # HDMI / display pipeline (sun50i / H616)
+            "sun8i_mixer"
+            "sun8i_tcon_top"
+            "sun4i_drm"
+            "sun50i_de33_comp"
+            "dw_hdmi"
+            "sun8i_hdmi_phy"
+          ];
 
           # Include the proprietary firmware blob required by the UWE5622 chip
           hardware.firmware = [ pkgs.uwe5622-firmware ];
@@ -65,8 +123,11 @@
           # Ensure NetworkManager is enabled to handle the Wi-Fi connections
           networking.networkmanager.enable = true;
           boot.kernelParams = [
-            "console=tty1"
             "console=ttyS0,115200n8"
+            "console=tty1"
+            # Request the simple-framebuffer / DRM driver instead of VGA
+            "drm.debug=0"
+            "video=HDMI-A-1:1920x1080@60"
           ];
 
           # Remove the invalid string references; let the initrd load 
@@ -81,7 +142,12 @@
             filter = "sun50i-h616-orangepi-zero2.dtb";
             overlays = [
               {
-                name = "sun50i-h616-orangepi-zero2.dtb";
+                # Enable all four USB EHCI + OHCI host controller instances.
+                # HDMI pipeline nodes are added directly to the DTB via kernel patch
+                # hdmi-29 (arm64-dts-h616-add-hdmi-support-for-zero2-and-zero3.patch),
+                # which patches sun50i-h616.dtsi to add DE33/HDMI nodes and enables
+                # them in sun50i-h616-orangepi-zero.dtsi — no overlay needed for HDMI.
+                name = "sun50i-h616-orangepi-zero2-usb.dtbo";
                 dtsText = ''
                   /dts-v1/;
                   /plugin/;
