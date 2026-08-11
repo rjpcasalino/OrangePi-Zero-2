@@ -1,3 +1,5 @@
+# see: https://github.com/misuzu/uwe5622-nixos/tree/main
+# local copy contains a patch
 {
   description = "Build image for OrangePi Zero 2";
   inputs = {
@@ -112,9 +114,10 @@
           users.users.root.initialPassword = "nixos";
 
           # Create your standard user account with sudo privileges
-          users.users.rjpcasalino = {
+          users.users.you = {
             isNormalUser = true;
-            extraGroups = [ "wheel" ];
+            extraGroups = [ "wheel" "networkmanager" ];
+            # remember passwd!
             initialPassword = "nixos";
           };
 
