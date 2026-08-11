@@ -57,7 +57,17 @@
           boot.kernelPackages = pkgs.linuxPackages_6_12_uwe5622_sunxi;
 
           # Force the Wi-Fi and Bluetooth modules to load
-          boot.kernelModules = [ "sprdwl_ng" "sprdbt_tty" ];
+          boot.kernelModules = [
+            "sprdwl_ng"
+            "sprdbt_tty"
+            # HDMI / display pipeline (sun50i / H616)
+            "sun8i_mixer"
+            "sun8i_tcon_top"
+            "sun4i_drm"
+            "sun50i_de33_comp"
+            "dw_hdmi"
+            "sun8i_hdmi_phy"
+          ];
 
           # Include the proprietary firmware blob required by the UWE5622 chip
           hardware.firmware = [ pkgs.uwe5622-firmware ];
@@ -67,6 +77,9 @@
           boot.kernelParams = [
             "console=tty1"
             "console=ttyS0,115200n8"
+            # Request the simple-framebuffer / DRM driver instead of VGA
+            "drm.debug=0"
+            "video=HDMI-A-1:1920x1080@60"
           ];
 
           # Remove the invalid string references; let the initrd load 
@@ -81,13 +94,15 @@
             filter = "sun50i-h616-orangepi-zero2.dtb";
             overlays = [
               {
-                name = "sun50i-h616-orangepi-zero2.dtb";
+                name = "sun50i-h616-orangepi-zero2-usb-hdmi.dtbo";
                 dtsText = ''
                   /dts-v1/;
                   /plugin/;
                   / {
                     compatible = "xunlong,orangepi-zero2", "allwinner,sun50i-h616";
                   };
+
+                  /* USB host controllers */
                   &ehci0 { status = "okay"; };
                   &ehci1 { status = "okay"; };
                   &ehci2 { status = "okay"; };
@@ -96,6 +111,17 @@
                   &ohci1 { status = "okay"; };
                   &ohci2 { status = "okay"; };
                   &ohci3 { status = "okay"; };
+
+                  /* HDMI display pipeline */
+                  &de      { status = "okay"; };
+                  &hdmi    { status = "okay"; };
+                  &hdmi_out {
+                    hdmi_out_con: endpoint {
+                      remote-endpoint = <&hdmi_con_in>;
+                    };
+                  };
+                  &tcon_top { status = "okay"; };
+                  &mixer1   { status = "okay"; };
                 '';
               }
             ];

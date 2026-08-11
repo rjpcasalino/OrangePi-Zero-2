@@ -22,6 +22,35 @@ Cross-compile and successfully boot a declarative NixOS SD card image for the Or
     *   *Fix:* Applied the overlay directly to the `pkgs` definition in the flake: `pkgs = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform.extend uwe5622-nixos.overlays.default;`
 *   **Kernel Config:** Swapped standard kernel to the patched 6.12 kernel: `boot.kernelPackages = pkgs.linuxPackages_6_12_uwe5622_sunxi;`, and loaded required modules (`sprdwl_ng`, `sprdbt_tty`) and firmware (`uwe5622-firmware`).
 
+## Building the Image
+
+Cross-compile from an x86\_64-linux host (requires Nix with flakes and `binfmt_misc` / `qemu-aarch64-static` support):
+
+```sh
+# Clone the uwe5622-nixos overlay into the repo directory first:
+git clone https://github.com/misuzu/uwe5622-nixos uwe5622-nixos
+cp uwe5622-nixos-overlay.nix uwe5622-nixos/overlay.nix   # apply local patch
+
+# Build the SD image (may take a long time on first build):
+nix build .#images.orangePiZero2 --extra-experimental-features 'nix-command flakes'
+
+# Flash to SD card (replace /dev/sdX with your card):
+zstd -d result/sd-image/*.img.zst -o /tmp/orangepi.img
+sudo dd if=/tmp/orangepi.img of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+## Running the Test Suite
+
+After booting the image, copy the `tests/` directory to the board (or clone the repo) and run:
+
+```sh
+sudo bash tests/run-tests.sh
+# or with verbose failure output:
+sudo bash tests/run-tests.sh --verbose
+```
+
+See [`tests/README.md`](tests/README.md) for details on what each test checks.
+
 ## Final Network Setup
 *   Wi-Fi interface initialized and successfully scanned SSIDs via NetworkManager.
 *   Ran `sudo nmtui` temporarily, and permanently added the user to the `networkmanager` group (`extraGroups = [ "wheel" "networkmanager" ];`) for future passwordless control.
