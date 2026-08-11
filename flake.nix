@@ -123,8 +123,8 @@
           # Ensure NetworkManager is enabled to handle the Wi-Fi connections
           networking.networkmanager.enable = true;
           boot.kernelParams = [
-            "console=tty1"
             "console=ttyS0,115200n8"
+            "console=tty1"
             # Request the simple-framebuffer / DRM driver instead of VGA
             "drm.debug=0"
             "video=HDMI-A-1:1920x1080@60"
