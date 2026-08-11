@@ -94,15 +94,20 @@
             filter = "sun50i-h616-orangepi-zero2.dtb";
             overlays = [
               {
-                name = "sun50i-h616-orangepi-zero2-usb-hdmi.dtbo";
+                # Enable all four USB EHCI + OHCI host controller instances.
+                # HDMI pipeline nodes are intentionally omitted here: the base
+                # sun50i-h616-orangepi-zero2.dtb does not export the required
+                # phandle labels (&de, &hdmi, &tcon_top, &mixer1) so referencing
+                # them in a DT overlay causes FDT_ERR_NOTFOUND at build time.
+                # HDMI bring-up will be handled via a mainline DTS patch once the
+                # correct node labels are confirmed from the upstream H616 DTS.
+                name = "sun50i-h616-orangepi-zero2-usb.dtbo";
                 dtsText = ''
                   /dts-v1/;
                   /plugin/;
                   / {
                     compatible = "xunlong,orangepi-zero2", "allwinner,sun50i-h616";
                   };
-
-                  /* USB host controllers */
                   &ehci0 { status = "okay"; };
                   &ehci1 { status = "okay"; };
                   &ehci2 { status = "okay"; };
@@ -111,17 +116,6 @@
                   &ohci1 { status = "okay"; };
                   &ohci2 { status = "okay"; };
                   &ohci3 { status = "okay"; };
-
-                  /* HDMI display pipeline */
-                  &de      { status = "okay"; };
-                  &hdmi    { status = "okay"; };
-                  &hdmi_out {
-                    hdmi_out_con: endpoint {
-                      remote-endpoint = <&hdmi_con_in>;
-                    };
-                  };
-                  &tcon_top { status = "okay"; };
-                  &mixer1   { status = "okay"; };
                 '';
               }
             ];
