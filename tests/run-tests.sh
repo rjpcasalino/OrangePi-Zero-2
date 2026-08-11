@@ -32,7 +32,7 @@ section() { echo; echo "── $* ───────────────�
 section "USB Controllers"
 
 for ctrl in ehci-platform ohci-platform; do
-  if find /sys/bus/platform/drivers/ -name "$ctrl" -maxdepth 1 | grep -q .; then
+  if find /sys/bus/platform/drivers/ -maxdepth 1 -name "$ctrl" | grep -q .; then
     pass "$ctrl driver loaded"
   else
     fail "$ctrl driver not found" "check dmesg | grep -i usb"
@@ -61,17 +61,16 @@ for i in 0 1 2 3; do
 done
 
 # ── HDMI / DRM ─────────────────────────────────────────────────────────────
-# NOTE: The H616 base DTB for OrangePi Zero 2 does not yet expose the HDMI
-# pipeline node labels needed for a DT overlay (&de, &hdmi, &tcon_top, etc.).
-# HDMI is being brought up via a mainline DTS patch; until that lands these
-# checks may report SKIP rather than PASS.
+# H616 DE33 display pipeline is enabled via kernel patches (hdmi-01..29).
+# The DTS patch (hdmi-29) adds all display nodes to sun50i-h616.dtsi and
+# enables them for OrangePi Zero 2 — /dev/dri/card* should appear on boot.
 section "HDMI / DRM"
 
 if ls /dev/dri/card* &>/dev/null; then
   CARD=$(ls /dev/dri/card* | head -1)
   pass "DRM device found: $CARD"
 else
-  skip "No DRM card device found" "HDMI DT overlay not yet applied — see flake.nix notes"
+  fail "No DRM card device found" "check: dmesg | grep -E 'drm|sun4i|sun8i'"
 fi
 
 if ls /dev/dri/renderD* &>/dev/null; then
@@ -86,7 +85,7 @@ if lsmod 2>/dev/null | grep -qE 'sun4i_drm|sun8i_drm|sun50i'; then
 elif grep -qr 'sun4i\|sun50i' /sys/module 2>/dev/null; then
   pass "Allwinner DRM built-in and active"
 else
-  skip "Allwinner DRM driver not detected" "will activate once HDMI DT patch is applied"
+  fail "Allwinner DRM driver not detected" "check: dmesg | grep -i 'sun4i\|de33'"
 fi
 
 # Check HDMI connector status
@@ -104,7 +103,7 @@ elif [[ "$CONNECTOR_STATUS" == "disconnected" ]]; then
 elif [[ -n "$CONNECTOR_STATUS" ]]; then
   pass "HDMI connector status: $CONNECTOR_STATUS"
 else
-  fail "HDMI connector sysfs entry not found" "check /sys/class/drm"
+  fail "HDMI connector sysfs entry not found" "check: dmesg | grep -i hdmi; ls /sys/class/drm/"
 fi
 
 # ── Framebuffer ─────────────────────────────────────────────────────────────
