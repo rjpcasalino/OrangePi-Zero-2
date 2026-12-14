@@ -1,11 +1,9 @@
 # see: https://github.com/misuzu/uwe5622-nixos/tree/main
-# local copy contains a patch
 {
   description = "Build image for OrangePi Zero 2";
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
-    # Drop the GitHub URL and point it to your local patched directory
-    uwe5622-nixos.url = "path:./uwe5622-nixos";
+    uwe5622-nixos.url = "github:misuzu/uwe5622-nixos";
   };
 
   outputs = { self, nixpkgs, uwe5622-nixos }:
@@ -16,8 +14,7 @@
       compressImage = true;
 
       # Setup cross-compilation from x86_64
-      #pkgs = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform;
-      pkgs = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform.extend uwe5622-nixos.overlays.default;
+      pkgs = nixpkgs.legacyPackages.x86_64-linux.pkgsCross.aarch64-multiplatform;
 
       # Armbian sunxi-6.12 patch series for H616 DE33 display engine and HDMI.
       # Patches 01-28: DRM driver series (DE33 mixer, VI scaler, FMT, CSC, HDMI PHY).
@@ -59,7 +56,7 @@
       # The DTS patch (29) adds H616 display-pipeline nodes to sun50i-h616.dtsi
       # and enables them for OrangePi Zero 2, so no separate DT overlay is needed
       # for HDMI — the compiled DTB already has the nodes present and enabled.
-      linuxPackages_h616_hdmi = pkgs.linuxPackages_6_12_uwe5622_sunxi.extend (
+      linuxPackages_h616_hdmi = pkgs.linuxPackages_6_12.extend (
         self: super: {
           kernel = super.kernel.override (old: {
             kernelPatches = (old.kernelPatches or []) ++ hdmiKernelPatches;
@@ -99,16 +96,11 @@
         {
           system.stateVersion = stateVersion;
 
-          nixpkgs.overlays = [ uwe5622-nixos.overlays.default ];
-
-          # Kernel 6.12 with UWE5622 Wi-Fi patches + H616 DE33/HDMI patch series
+          # Kernel 6.12 with H616 DE33/HDMI patch series (UWE5622 is now an out-of-tree module)
           boot.kernelPackages = linuxPackages_h616_hdmi;
 
-          # Force the Wi-Fi and Bluetooth modules to load
+          # HDMI / display pipeline (sun50i / H616)
           boot.kernelModules = [
-            "sprdwl_ng"
-            "sprdbt_tty"
-            # HDMI / display pipeline (sun50i / H616)
             "sun8i_mixer"
             "sun8i_tcon_top"
             "sun4i_drm"
@@ -117,11 +109,35 @@
             "sun8i_hdmi_phy"
           ];
 
-          # Include the proprietary firmware blob required by the UWE5622 chip
-          hardware.firmware = [ pkgs.uwe5622-firmware ];
-
           # Ensure NetworkManager is enabled to handle the Wi-Fi connections
+          networking.hostName = "rexII";
           networking.networkmanager.enable = true;
+          networking.networkmanager.unmanaged = [ "end0" ];
+          networking.interfaces.end0.ipv4.addresses = [
+            { address = "192.168.14.1"; prefixLength = 24; }
+          ];
+          networking.nat = {
+            enable = true;
+            externalInterface = "wlu1";
+            internalInterfaces = [ "end0" ];
+          };
+          networking.firewall.trustedInterfaces = [ "end0" ];
+          services.dnsmasq = {
+            enable = true;
+            settings = {
+              interface = "end0";
+              bind-dynamic = true;
+              dhcp-range = "192.168.14.50,192.168.14.100,12h";
+              dhcp-option = [ "3,192.168.14.1" "6,192.168.12.122,192.168.12.80" ];
+            };
+          };
+          environment.systemPackages = with pkgs; [ iw ethtool ];
+
+          # Faster boot on H616 Cortex-A53 + microSD; disable flaky onboard uwe5622 Wi-Fi
+          boot.initrd.compressor = "lz4";
+          boot.initrd.systemd.enable = true;
+          boot.blacklistedKernelModules = [ "sprdwl_ng" "uwe5622_bsp_sdio" ];
+          systemd.services.NetworkManager-wait-online.enable = false;
           boot.kernelParams = [
             "console=ttyS0,115200n8"
             "console=tty1"
@@ -164,6 +180,25 @@
                   &ohci3 { status = "okay"; };
                 '';
               }
+              {
+                # Fix RTL8211F Gigabit Ethernet TX on Orange Pi Zero 2 (H616):
+                # mainline DTS uses phy-mode="rgmii" with 700ps SoC TX delay, which
+                # causes 100% TX failure on RTL8211F. Switch to rgmii-id so the PHY
+                # applies its internal 2ns TX/RX delays cleanly.
+                name = "sun50i-h616-orangepi-zero2-emac-rgmii-id.dtbo";
+                dtsText = ''
+                  /dts-v1/;
+                  /plugin/;
+                  / {
+                    compatible = "xunlong,orangepi-zero2", "allwinner,sun50i-h616";
+                  };
+                  &emac0 {
+                    phy-mode = "rgmii-id";
+                    allwinner,tx-delay-ps = <0>;
+                    allwinner,rx-delay-ps = <0>;
+                  };
+                '';
+              }
             ];
           };
 
@@ -176,8 +211,11 @@
             inherit compressImage;
           };
 
-          # Unlock root with a temporary password
+          # Unlock root with a temporary password + zits SSH key
           users.users.root.initialPassword = "nixos";
+          users.users.root.openssh.authorizedKeys.keys = [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJNo24kFmOht87GEejqv4uWquucROWu4Fw8v8JaElomJ rjpc@zits"
+          ];
 
           # Create your standard user account with sudo privileges
           users.users.you = {
@@ -198,12 +236,16 @@
         modules = [
           "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64.nix"
           "${nixpkgs}/nixos/modules/profiles/minimal.nix"
+          uwe5622-nixos.nixosModules.uwe5622
           { config = bootConfig; }
         ];
       };
     in
     {
       inherit system;
+      nixosConfigurations = {
+        rexII = nixosSystem;
+      };
       images = {
         orangePiZero2 = nixosSystem.config.system.build.sdImage;
       };

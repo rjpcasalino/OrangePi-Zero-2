@@ -24,14 +24,18 @@
     },
     "uwe5622-nixos": {
       "locked": {
-        "path": "./uwe5622-nixos",
-        "type": "path"
+        "lastModified": 1797260862,
+        "narHash": "sha256-SyS0HE4XFl10X2htJdXgMf4HESHOeUyHQZppqjvlcA8=",
+        "owner": "misuzu",
+        "repo": "uwe5622-nixos",
+        "rev": "3233dcada4fdd36875c22e4077a129e5459c7656",
+        "type": "github"
       },
       "original": {
-        "path": "./uwe5622-nixos",
-        "type": "path"
-      },
-      "parent": []
+        "owner": "misuzu",
+        "repo": "uwe5622-nixos",
+        "type": "github"
+      }
     }
   },
   "root": "root",
