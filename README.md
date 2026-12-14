@@ -58,3 +58,8 @@ See [`tests/README.md`](tests/README.md) for details on what each test checks.
 ## Connect
 `nix-shell -p picocom --run "sudo picocom -b 115200 /dev/ttyUSB0"`
 
+
+## Dec 2026 Updates
+*   **Upstream `uwe5622-nixos` (No Kernel Patches Required):** Updated `flake.nix` to consume `github:misuzu/uwe5622-nixos` directly via `uwe5622-nixos.nixosModules.uwe5622` (no local clone or `overlay.nix` patch needed; builds as an out-of-tree module against standard `pkgs.linuxPackages_6_12`).
+*   **Gigabit Ethernet (`RTL8211F`) TX Fix:** Mainline `sun50i-h616-orangepi-zero2.dtb` sets `phy-mode = "rgmii"` with `allwinner,tx-delay-ps = <700>`, which causes 100% TX packet loss on boards with the `RTL8211F` Gigabit PHY (RX works, TX is dead). Added the `sun50i-h616-orangepi-zero2-emac-rgmii-id.dtbo` device-tree overlay in `flake.nix` (`phy-mode = "rgmii-id"`, `allwinner,tx-delay-ps = <0>`, `allwinner,rx-delay-ps = <0>`) so the PHY applies its internal 2ns delays cleanly.
+*   **Faster Boot:** Enabled `boot.initrd.compressor = "lz4"` and `boot.initrd.systemd.enable = true`.
