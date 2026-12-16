@@ -96,8 +96,9 @@
         {
           system.stateVersion = stateVersion;
 
-          # Kernel 6.12 with H616 DE33/HDMI patch series (UWE5622 is now an out-of-tree module)
-          boot.kernelPackages = linuxPackages_h616_hdmi;
+          # Stock 6.12 kernel (binary-cached, tracks nixos-unstable cleanly; rexII is headless).
+          # Switch back to `linuxPackages_h616_hdmi` if HDMI output is ever needed again.
+          boot.kernelPackages = pkgs.linuxPackages_6_12;
 
           # HDMI / display pipeline (sun50i / H616)
           boot.kernelModules = [
@@ -111,7 +112,10 @@
 
           # Ensure NetworkManager is enabled to handle the Wi-Fi connections
           networking.hostName = "rexII";
+          nixpkgs.config.allowUnfree = true;
+          networking.nameservers = [ "192.168.12.80" "192.168.12.122" ];
           networking.networkmanager.enable = true;
+          networking.networkmanager.insertNameservers = [ "192.168.12.80" "192.168.12.122" ];
           networking.networkmanager.unmanaged = [ "end0" ];
           networking.interfaces.end0.ipv4.addresses = [
             { address = "192.168.14.1"; prefixLength = 24; }
@@ -120,22 +124,162 @@
             enable = true;
             externalInterface = "wlu1";
             internalInterfaces = [ "end0" ];
+            # Force all DNS (UDP/TCP 53) from end0 (e.g. Samsung TV hardcoded 8.8.8.8) to rock AdGuard Home
+            extraCommands = ''
+              iptables -t nat -A nixos-nat-pre -i end0 ! -d 192.168.12.80 -p udp --dport 53 -j DNAT --to-destination 192.168.12.80:53
+              iptables -t nat -A nixos-nat-pre -i end0 ! -d 192.168.12.80 -p tcp --dport 53 -j DNAT --to-destination 192.168.12.80:53
+            '';
           };
-          networking.firewall.trustedInterfaces = [ "end0" ];
+          networking.firewall = {
+            trustedInterfaces = [ "end0" ];
+            allowedTCPPorts = [ 61208 ];
+            # Block DNS-over-TLS (port 853) from end0 so TV cannot bypass rock AdGuard Home
+            extraCommands = ''
+              iptables -C FORWARD -i end0 -p tcp --dport 853 -j DROP 2>/dev/null || iptables -I FORWARD 1 -i end0 -p tcp --dport 853 -j DROP
+              iptables -C FORWARD -i end0 -p udp --dport 853 -j DROP 2>/dev/null || iptables -I FORWARD 1 -i end0 -p udp --dport 853 -j DROP
+            '';
+            extraStopCommands = ''
+              iptables -D FORWARD -i end0 -p tcp --dport 853 -j DROP 2>/dev/null || true
+              iptables -D FORWARD -i end0 -p udp --dport 853 -j DROP 2>/dev/null || true
+            '';
+          };
+          systemd.services.glances-shim = let
+            glancesShim = pkgs.writeScript "glances-shim.py" ''
+              #!${pkgs.python3}/bin/python3
+              import http.server, json, os, socketserver, time
+
+              def read_model():
+                  try:
+                      with open("/proc/device-tree/model") as f:
+                          return f.read().replace("\x00", "").strip()
+                  except Exception:
+                      return "OrangePi Zero2"
+
+              CPU_NAME = read_model()
+
+              def read_cpu():
+                  def snap():
+                      with open("/proc/stat") as f:
+                          p = list(map(int, f.readline().split()[1:]))
+                      return sum(p), p[3] + (p[4] if len(p) > 4 else 0)
+                  t1, i1 = snap(); time.sleep(0.15); t2, i2 = snap()
+                  dt = max(1, t2 - t1)
+                  return round(100.0 * (dt - (i2 - i1)) / dt, 1)
+
+              def read_mem():
+                  m = {}
+                  with open("/proc/meminfo") as f:
+                      for ln in f:
+                          k, v = ln.split(":", 1)
+                          m[k] = int(v.strip().split()[0]) * 1024
+                  tot = m.get("MemTotal", 1)
+                  avail = m.get("MemAvailable", m.get("MemFree", 0))
+                  used = tot - avail
+                  return {"total": tot, "available": avail, "used": used, "free": avail, "percent": round(100.0 * used / tot, 1)}
+
+              def read_temp():
+                  try:
+                      with open("/sys/class/thermal/thermal_zone0/temp") as f:
+                          return round(int(f.read().strip()) / 1000.0, 1)
+                  except Exception:
+                      return 0.0
+
+              def read_fs():
+                  st = os.statvfs("/")
+                  tot = st.f_blocks * st.f_frsize
+                  free = st.f_bavail * st.f_frsize
+                  used = tot - free
+                  return [{"mnt_point": "/", "size": tot, "used": used, "free": free, "percent": round(100.0 * used / max(1, tot), 1)}]
+
+              def read_system():
+                  distro = "Linux"
+                  try:
+                      name, ver = "", ""
+                      with open("/etc/os-release") as f:
+                          for ln in f:
+                              if ln.startswith("NAME="):
+                                  name = ln.split("=", 1)[1].strip().strip('"')
+                              elif ln.startswith("VERSION_ID="):
+                                  ver = ln.split("=", 1)[1].strip().strip('"')
+                      distro = f"{name} {ver}".strip() or "Linux"
+                  except Exception:
+                      pass
+                  return {
+                      "hostname": os.uname().nodename,
+                      "os_name": "Linux",
+                      "os_version": os.uname().release,
+                      "linux_distro": distro,
+                      "platform": "64bit",
+                      "hr_name": f"{distro} 64bit",
+                  }
+
+              class H(http.server.BaseHTTPRequestHandler):
+                  def do_GET(self):
+                      p = self.path.split("?")[0].rstrip("/")
+                      if p.endswith("/quicklook"):
+                          cpu = read_cpu()
+                          mem = read_mem()
+                          cores = os.cpu_count() or 4
+                          percpu = [{"cpu_number": i, "total": cpu} for i in range(cores)]
+                          body = {"cpu": cpu, "mem": mem["percent"], "swap": 0.0, "cpu_name": CPU_NAME, "percpu": percpu}
+                      elif p.endswith("/percpu"):
+                          cpu = read_cpu()
+                          cores = os.cpu_count() or 4
+                          body = [{"cpu_number": i, "total": cpu} for i in range(cores)]
+                      elif p.endswith("/cpu"):
+                          body = {"total": read_cpu()}
+                      elif p.endswith("/mem"):
+                          body = read_mem()
+                      elif p.endswith("/fs"):
+                          body = read_fs()
+                      elif p.endswith("/sensors"):
+                          body = [{"label": "cpu_thermal", "value": read_temp(), "unit": "C", "type": "temperature_core"}]
+                      elif p.endswith("/load"):
+                          l1, l5, l15 = os.getloadavg()
+                          body = {"min1": l1, "min5": l5, "min15": l15, "cpucore": os.cpu_count() or 4}
+                      elif p.endswith("/system"):
+                          body = read_system()
+                      else:
+                          body = {"status": "ok", "host": os.uname().nodename}
+                      raw = json.dumps(body).encode()
+                      self.send_response(200)
+                      self.send_header("Content-Type", "application/json")
+                      self.send_header("Content-Length", str(len(raw)))
+                      self.end_headers()
+                      self.wfile.write(raw)
+                  def log_message(self, *args):
+                      pass
+
+              socketserver.TCPServer.allow_reuse_address = True
+              with socketserver.TCPServer(("0.0.0.0", 61208), H) as srv:
+                  srv.serve_forever()
+            '';
+          in {
+            description = "Lightweight Glances API v4 shim for rexII";
+            after = [ "network-online.target" ];
+            wants = [ "network-online.target" ];
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              ExecStart = "${glancesShim}";
+              Restart = "always";
+              RestartSec = 3;
+            };
+          };
           services.dnsmasq = {
             enable = true;
             settings = {
               interface = "end0";
               bind-dynamic = true;
+              no-resolv = true;
+              server = [ "192.168.12.80" "192.168.12.122" ];
               dhcp-range = "192.168.14.50,192.168.14.100,12h";
-              dhcp-option = [ "3,192.168.14.1" "6,192.168.12.122,192.168.12.80" ];
+              dhcp-option = [ "3,192.168.14.1" "6,192.168.12.80,192.168.12.122" ];
             };
           };
           environment.systemPackages = with pkgs; [ iw ethtool ];
 
           # Faster boot on H616 Cortex-A53 + microSD; disable flaky onboard uwe5622 Wi-Fi
           boot.initrd.compressor = "lz4";
-          boot.initrd.systemd.enable = true;
           boot.blacklistedKernelModules = [ "sprdwl_ng" "uwe5622_bsp_sdio" ];
           systemd.services.NetworkManager-wait-online.enable = false;
           boot.kernelParams = [
@@ -240,14 +384,26 @@
           { config = bootConfig; }
         ];
       };
+      arcadeSystem = nixpkgs.lib.nixosSystem rec {
+        inherit system;
+        modules = [
+          "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64.nix"
+          "${nixpkgs}/nixos/modules/profiles/minimal.nix"
+          uwe5622-nixos.nixosModules.uwe5622
+          { config = bootConfig; }
+          ./arcade.nix
+        ];
+      };
     in
     {
       inherit system;
       nixosConfigurations = {
         rexII = nixosSystem;
+        arcade = arcadeSystem;
       };
       images = {
         orangePiZero2 = nixosSystem.config.system.build.sdImage;
+        arcade = arcadeSystem.config.system.build.sdImage;
       };
     };
 }
