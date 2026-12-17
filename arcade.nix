@@ -10,6 +10,7 @@ let
   ]);
 in
 {
+  imports = [ ./crec-epub.nix ];
   nixpkgs.config.allowUnfree = true;
   networking.hostName = lib.mkForce "arcade";
   networking.networkmanager.unmanaged = lib.mkForce [ ];
