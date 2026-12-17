@@ -16,7 +16,14 @@ in
   networking.networkmanager.unmanaged = lib.mkForce [ ];
   networking.interfaces.end0.ipv4.addresses = lib.mkForce [ ];
   networking.interfaces.end0.useDHCP = lib.mkForce true;
-  networking.nat.enable = lib.mkForce false;
+  # Route + NAT 12AngryPeople (wlan0) -> 1AngryPerson / Beryl AX (end0)
+  networking.nat = {
+    enable = lib.mkForce true;
+    externalInterface = lib.mkForce "end0";
+    internalInterfaces = lib.mkForce [ "wlan0" ];
+    extraCommands = lib.mkForce "";
+  };
+  networking.firewall.trustedInterfaces = lib.mkForce [ "end0" "wlan0" ];
   services.dnsmasq.enable = lib.mkForce false;
 
   # Re-enable onboard UWE5622 Wi-Fi (blacklisted on rexII) + disable NM powersave
