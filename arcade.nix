@@ -10,10 +10,79 @@ let
   ]);
 in
 {
+  nixpkgs.config.allowUnfree = true;
   networking.hostName = lib.mkForce "arcade";
   networking.networkmanager.unmanaged = lib.mkForce [ ];
+  networking.interfaces.end0.ipv4.addresses = lib.mkForce [ ];
+  networking.interfaces.end0.useDHCP = lib.mkForce true;
   networking.nat.enable = lib.mkForce false;
   services.dnsmasq.enable = lib.mkForce false;
+
+  # Re-enable onboard UWE5622 Wi-Fi (blacklisted on rexII) + disable NM powersave
+  boot.blacklistedKernelModules = lib.mkForce [ ];
+  networking.networkmanager.wifi.powersave = false;
+
+  # Enable mmc1 SDIO bus + PG18 power/reset sequence + addr-mgt for onboard UWE5622 Wi-Fi/BT.
+  # Adapted from misuzu/uwe5622-nixos orangepi-zero3-uwe5622.dts for Orange Pi Zero 2 (H616).
+  hardware.deviceTree.overlays = [
+    {
+      name = "sun50i-h616-orangepi-zero2-uwe5622.dtbo";
+      dtsText = ''
+        /dts-v1/;
+        /plugin/;
+        / {
+          compatible = "xunlong,orangepi-zero2", "allwinner,sun50i-h616";
+        };
+        &{/} {
+          reg_vcc33_wifi: vcc33-wifi {
+            compatible = "regulator-fixed";
+            regulator-name = "vcc33-wifi";
+            regulator-min-microvolt = <3300000>;
+            regulator-max-microvolt = <3300000>;
+            gpio = <&pio 6 18 0>; /* PG18, GPIO_ACTIVE_HIGH (chip out of reset when high) */
+            enable-active-high;
+            vin-supply = <&reg_vcc5v>;
+          };
+
+          reg_vcc_wifi_io: vcc-wifi-io {
+            compatible = "regulator-fixed";
+            regulator-name = "vcc-wifi-io";
+            regulator-min-microvolt = <1800000>;
+            regulator-max-microvolt = <1800000>;
+            vin-supply = <&reg_vcc33_wifi>;
+          };
+
+          wifi_pwrseq: wifi-pwrseq {
+            compatible = "mmc-pwrseq-simple";
+            clocks = <&rtc 1>;
+            clock-names = "ext_clock";
+            post-power-on-delay-ms = <200>;
+          };
+
+          addr-mgt {
+            compatible = "allwinner,sunxi-addr_mgt";
+            type_addr_wifi = <0x2>;
+            type_addr_bt = <0x2>;
+            type_addr_eth = <0x2>;
+            status = "okay";
+          };
+        };
+
+        &mmc1 {
+          vmmc-supply = <&reg_vcc33_wifi>;
+          vqmmc-supply = <&reg_vcc_wifi_io>;
+          mmc-pwrseq = <&wifi_pwrseq>;
+          bus-width = <4>;
+          non-removable;
+          mmc-ddr-1_8v;
+          status = "okay";
+        };
+      '';
+    }
+  ];
+
+  # Mesa / KMS-DRM GPU acceleration for RetroArch on H616
+  hardware.graphics.enable = true;
 
   # Enable Bluetooth for wireless arcade sticks / controllers
   hardware.bluetooth = {
