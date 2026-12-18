@@ -124,8 +124,11 @@
             enable = true;
             externalInterface = "wlu1";
             internalInterfaces = [ "end0" ];
-            # Force all DNS (UDP/TCP 53) from end0 (e.g. Samsung TV hardcoded 8.8.8.8) to rock AdGuard Home
+            # Force external/hardcoded DNS (e.g. Samsung TV 8.8.8.8) to rock AdGuard Home,
+            # while allowing failover to bufflehead (192.168.12.122) if rock is ever offline
             extraCommands = ''
+              iptables -t nat -A nixos-nat-pre -i end0 -d 192.168.12.122 -p udp --dport 53 -j RETURN
+              iptables -t nat -A nixos-nat-pre -i end0 -d 192.168.12.122 -p tcp --dport 53 -j RETURN
               iptables -t nat -A nixos-nat-pre -i end0 ! -d 192.168.12.80 -p udp --dport 53 -j DNAT --to-destination 192.168.12.80:53
               iptables -t nat -A nixos-nat-pre -i end0 ! -d 192.168.12.80 -p tcp --dport 53 -j DNAT --to-destination 192.168.12.80:53
             '';
