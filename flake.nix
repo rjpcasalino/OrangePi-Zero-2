@@ -115,8 +115,13 @@
           nixpkgs.config.allowUnfree = true;
           networking.nameservers = [ "192.168.12.80" "192.168.12.122" ];
           networking.networkmanager.enable = true;
+          networking.networkmanager.wifi.powersave = false;
           networking.networkmanager.insertNameservers = [ "192.168.12.80" "192.168.12.122" ];
           networking.networkmanager.unmanaged = [ "end0" ];
+          # Prevent USB autosuspend from wedging MediaTek MT7921U (0e8d:7961) mid-scan
+          services.udev.extraRules = ''
+            ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="7961", TEST=="power/control", ATTR{power/control}="on"
+          '';
           networking.interfaces.end0.ipv4.addresses = [
             { address = "192.168.14.1"; prefixLength = 24; }
           ];
@@ -279,6 +284,61 @@
               dhcp-option = [ "3,192.168.14.1" "6,192.168.12.80,192.168.12.122" ];
             };
           };
+          # Self-healing Wi-Fi watchdog: recovers MT7921U / wpa_supplicant scan wedges after router reboots
+          systemd.services.rexii-wifi-watchdog = {
+            description = "Self-healing Wi-Fi reconnect watchdog for MT7921U";
+            after = [ "NetworkManager.service" ];
+            script = ''
+              set -u
+              export PATH="/run/current-system/sw/bin:/run/wrappers/bin:$PATH"
+              GW="192.168.12.1"
+              STATE="/run/rexii-wifi-failcount"
+
+              if ping -4 -c 2 -W 2 "$GW" >/dev/null 2>&1; then
+                echo 0 > "$STATE"
+                exit 0
+              fi
+
+              fails=0
+              [ -f "$STATE" ] && fails=$(cat "$STATE" 2>/dev/null || echo 0)
+              fails=$((fails + 1))
+              echo "$fails" > "$STATE"
+
+              conn=$(nmcli -t -f NAME,TYPE con show 2>/dev/null | awk -F: '$2=="802-11-wireless"{print $1; exit}')
+              [ -z "$conn" ] && conn="12AngryPeople"
+              echo "rexii-wifi-watchdog: gateway $GW unreachable (fail #$fails, profile=$conn)"
+
+              if [ "$fails" -eq 2 ]; then
+                echo "rexii-wifi-watchdog: attempting nmcli reconnect to $conn"
+                nmcli -w 15 con up "$conn" || true
+              elif [ "$fails" -ge 3 ]; then
+                echo "rexii-wifi-watchdog: hard-resetting mt7921u + wpa_supplicant + NetworkManager"
+                systemctl stop wpa_supplicant.service || true
+                modprobe -r mt7921u mt7921_common mt792x_usb mt792x_lib 2>/dev/null || modprobe -r mt7921u || true
+                sleep 2
+                modprobe mt7921u || true
+                sleep 3
+                systemctl start wpa_supplicant.service || true
+                systemctl restart NetworkManager.service || true
+                sleep 5
+                nmcli -w 20 con up "$conn" || true
+                echo 1 > "$STATE"
+              fi
+            '';
+            serviceConfig = {
+              Type = "oneshot";
+            };
+          };
+          systemd.timers.rexii-wifi-watchdog = {
+            description = "Check LAN gateway reachability every 60s and recover wedged Wi-Fi";
+            wantedBy = [ "timers.target" ];
+            timerConfig = {
+              OnBootSec = "90s";
+              OnUnitActiveSec = "60s";
+              AccuracySec = "5s";
+            };
+          };
+
           environment.systemPackages = with pkgs; [ iw ethtool ];
 
           # Faster boot on H616 Cortex-A53 + microSD; disable flaky onboard uwe5622 Wi-Fi
@@ -288,6 +348,7 @@
           boot.kernelParams = [
             "console=ttyS0,115200n8"
             "console=tty1"
+            "cfg80211.ieee80211_regdom=US"
             # Request the simple-framebuffer / DRM driver instead of VGA
             "drm.debug=0"
             "video=HDMI-A-1:1920x1080@60"
